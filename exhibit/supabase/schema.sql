@@ -648,6 +648,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp;
 
+-- A withdrawn exchange gives up no words: the Worker may ask for a bundle just after
+-- someone stopped, and what it receives goes to the model.
 CREATE OR REPLACE FUNCTION public.exchange_bundle(p_exchange UUID) RETURNS JSONB AS $$
   SELECT jsonb_build_object(
     'id', x.id, 'channel', x.channel, 'status', x.status, 'at', x.closed_at,
@@ -657,7 +659,7 @@ CREATE OR REPLACE FUNCTION public.exchange_bundle(p_exchange UUID) RETURNS JSONB
         'consent', x.consent -> p.id::text) ORDER BY array_position(x.participants, p.id))
       FROM public.profiles p WHERE p.id = ANY (x.participants)),
     'messages', COALESCE((SELECT jsonb_agg(jsonb_build_object('from', m.from_profile, 'text', m.text, 'witness', m.witness, 'at', m.created_at) ORDER BY m.id)
-      FROM public.messages m WHERE m.exchange_id = x.id), '[]'::jsonb))
+      FROM public.messages m WHERE m.exchange_id = x.id AND x.status <> 'withdrawn'), '[]'::jsonb))
   FROM public.exchanges x WHERE x.id = p_exchange;
 $$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, extensions, pg_temp;
 
@@ -682,6 +684,12 @@ BEGIN
   PERFORM public.audit('profile:' || me::text, 'stop', NULL);
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp;
+
+-- An earlier version left the exchanges of someone who stopped in 'closed' or 'failed',
+-- where the cron would find them. Withdraw them; does nothing on a new database.
+UPDATE public.exchanges x SET status = 'withdrawn'
+  WHERE x.status IN ('open', 'closed', 'failed')
+    AND EXISTS (SELECT 1 FROM public.profiles p WHERE p.id = ANY (x.participants) AND p.stopped_at IS NOT NULL);
 
 -- -----------------------------------------------------------------------------
 -- 8. The wall
@@ -883,12 +891,15 @@ RETURNS TABLE(id UUID, handle TEXT, emotion TEXT, color TEXT, key_prefix TEXT, r
   ORDER BY p.created_at DESC;
 $$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, extensions, pg_temp;
 
--- Leaving: withdraw every post of mine, then delete the profile. Posts keep
+-- Leaving: withdraw every unpublished exchange first (this waits for a card being
+-- published right now), then every post of mine, then delete the profile. Posts keep
 -- their withdrawn row (no content); the audit log keeps the id.
 CREATE OR REPLACE FUNCTION public.delete_my_profile() RETURNS BOOLEAN AS $$
 DECLARE me UUID := public.my_profile_id(); r RECORD;
 BEGIN
   IF me IS NULL THEN PERFORM public.fail('UNAUTHENTICATED'); END IF;
+  UPDATE public.exchanges SET status = 'withdrawn', closed_at = COALESCE(closed_at, NOW())
+    WHERE status IN ('open', 'closed', 'failed') AND me = ANY (participants);
   FOR r IN SELECT p.id FROM public.posts p JOIN public.exchanges x ON x.id = p.exchange_id WHERE me = ANY (x.participants) AND p.withdrawn_at IS NULL LOOP
     PERFORM public.withdraw_post(r.id);   -- as the caller: a signed-in user may not name a profile
   END LOOP;
@@ -987,6 +998,9 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.posts; EXCEPTION WHEN duplicate_object THEN NULL; END;
+    -- published by an earlier version of this file; nobody listens to them
+    BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.comments; EXCEPTION WHEN undefined_object THEN NULL; END;
+    BEGIN ALTER PUBLICATION supabase_realtime DROP TABLE public.braces; EXCEPTION WHEN undefined_object THEN NULL; END;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'storage') AND EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'storage' AND tablename = 'buckets') THEN
     INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

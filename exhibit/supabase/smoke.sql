@@ -389,6 +389,7 @@ BEGIN
     PERFORM public.publish_post(card || jsonb_build_object('provenance', jsonb_build_object('exchangeId', y)));
     RAISE EXCEPTION 'a stopped exchange must not be published';
   EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'WITHDRAWN' THEN RAISE; END IF; END;
+  IF (public.exchange_bundle(y)->'messages') <> '[]'::jsonb OR (public.close_exchange(z)->'messages') <> '[]'::jsonb THEN RAISE EXCEPTION 'a stopped exchange still hands out its words'; END IF;
   PERFORM public.mark_exchange_failed(y, 'WITHDRAWN');       -- what the pipeline does next
   PERFORM public.mark_exchange_failed(x, 'PIPELINE_LOST');
   IF (SELECT status FROM public.exchanges WHERE id = y) <> 'withdrawn' THEN RAISE EXCEPTION 'a late failure revived a stopped exchange'; END IF;
@@ -420,7 +421,7 @@ BEGIN
 END $$;
 
 -- 18. A signed-in person with a card on the wall can leave, and the card goes with them.
-DO $$ DECLARE uid UUID := gen_random_uuid(); inv JSONB; me UUID; b UUID; x UUID; p UUID;
+DO $$ DECLARE uid UUID := gen_random_uuid(); inv JSONB; me UUID; b UUID; x UUID; y UUID; p UUID;
 BEGIN
   DELETE FROM public.rate_limits;
   INSERT INTO auth.users(id, email) VALUES (uid, 'leaver@example.test');
@@ -435,6 +436,8 @@ BEGIN
   PERFORM public.append_message(x, b, 'שלום'); PERFORM public.close_exchange(x);
   p := public.publish_post(jsonb_build_object('emotion', 'joy', 'color', 'yellow', 'paraphrase', 'הודעה אחת.',
     'pseudonyms', jsonb_build_array('א', 'ב'), 'provenance', jsonb_build_object('exchangeId', x)));
+  y := public.open_exchange(me, b, 'telegram');
+  PERFORM public.append_message(y, b, 'עוד אחת'); PERFORM public.close_exchange(y);
 
   PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated', 'sub', uid)::text, true);
   PERFORM set_config('request.jwt.claim.sub', uid::text, true);
@@ -443,6 +446,7 @@ BEGIN
   PERFORM set_config('request.jwt.claim.sub', '', true);
   IF EXISTS (SELECT 1 FROM public.profiles WHERE id = me) THEN RAISE EXCEPTION 'the profile should be gone'; END IF;
   IF (SELECT withdrawn_at FROM public.posts WHERE id = p) IS NULL THEN RAISE EXCEPTION 'the card should be withdrawn'; END IF;
+  IF (SELECT status FROM public.exchanges WHERE id = y) <> 'withdrawn' THEN RAISE EXCEPTION 'an unpublished exchange outlived its participant'; END IF;
   RAISE NOTICE 'ok 18: leaving takes the card along';
 END $$;
 

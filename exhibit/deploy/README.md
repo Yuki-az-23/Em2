@@ -356,6 +356,12 @@ sudo tar -xzf /opt/exhibit-test/backups/storage-<ts>.tgz -C /opt/exhibit-test/su
 sudo bash ~/Em2/exhibit/deploy/bootstrap-vm.sh
 ```
 
+**אם כבר היו שיחות אמיתיות, לא פותחים את ה-tunnel בשלב 3.** גיבוי מלפני `/stop`, `/withdraw`
+או מחיקת חשבון מחזיר את השיחה ואת הכרטיס של מי שביקש לצאת. לפני שלב 2 מריצים גיבוי טרי
+(ה-`audit_log` שבו רושם את הפעולות `stop`, `post.withdraw` ו-`profile.delete`), ולפני שלב 3 מרוקנים את
+`CF_TUNNEL_TOKEN` בקובץ ההגדרות. מחזירים אותו רק אחרי שכל פעולה כזו מאז הגיבוי הוחלה שוב. אין
+עדיין כלי שעושה את זה.
+
 אם שלב 3 נכשל לפני ה-tunnel, הכניסה נשארת סגורה. לא מפעילים את ה-tunnel ידנית.
 
 השחזור הזה מניח שנתוני ההתחברות (`auth`) והאחסון (`storage`) עדיין במסד. **על מכונה שנבנתה

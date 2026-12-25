@@ -178,8 +178,8 @@ else
 fi
 
 # --- SQL ---------------------------------------------------------------------
-n=$(sql "SELECT count(*) FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public'")
-if [[ "$n" == 3 ]]; then check realtime_publication PASS "3 tables"; else check realtime_publication FAIL "${n:-?} public tables (expected 3)"; fi
+n=$(sql "SELECT string_agg(tablename, ',' ORDER BY tablename) FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public'")
+if [[ "$n" == posts ]]; then check realtime_publication PASS "posts only"; else check realtime_publication FAIL "publishes '${n:-nothing}' (expected posts)"; fi
 bot=$(sql "SELECT value FROM public.app_settings WHERE key = 'telegram_bot'")
 if [[ -n "${BOT_USERNAME:-}" && "$bot" == "$BOT_USERNAME" ]]; then check telegram_bot PASS "$bot"; else check telegram_bot FAIL "is '${bot}', config says '${BOT_USERNAME:-}'"; fi
 u=$(sql "SELECT position('request.jwt.claims' in pg_get_functiondef('auth.uid()'::regprocedure)) > 0")
