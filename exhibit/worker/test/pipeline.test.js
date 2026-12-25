@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { runPipeline } from '../src/pipeline.js';
 import { makeDb } from '../src/supabase.js';
 import { makeAi } from '../src/ai.js';
@@ -64,6 +64,14 @@ describe('runPipeline', () => {
     const noConsent = { ...bundle, participants: [bundle.participants[0], { ...bundle.participants[1], consent: null }] };
     const r = await runPipeline(noConsent, { db: makeDb(world.env, world.fetchImpl), ai: makeAi(world.env) });
     expect(r.code).toBe('CONSENT_MISSING');
+  });
+
+  it('someone stopped while the card was being made: the database refuses it and nothing is drawn', async () => {
+    const world = fakeWorld({ ai: goodAi, rpc: { publish_post: () => { throw new Error('WITHDRAWN'); }, mark_exchange_failed: () => null, set_post_image: () => null } });
+    const images = { put: vi.fn() };
+    const r = await runPipeline(bundle, { db: makeDb(world.env, world.fetchImpl), ai: makeAi(world.env), images });
+    expect(r).toMatchObject({ ok: false, code: 'WITHDRAWN' });
+    expect(images.put).not.toHaveBeenCalled();
   });
 
   it('a card without a picture is still a card: render failure does not unpublish', async () => {

@@ -12,6 +12,8 @@
 # Restore (application schema only; see the runbook):
 #   docker exec -i supabase-db pg_restore -U supabase_admin -d postgres \
 #     -n public --clean --if-exists < /opt/exhibit-test/backups/db-<ts>.dump
+# A restore reopens public privileges. Stop the tunnel first and re-run
+# bootstrap-vm.sh after it: that re-applies schema.sql, then reopens the tunnel.
 # =============================================================================
 set -Eeuo pipefail
 umask 077

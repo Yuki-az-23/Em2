@@ -340,13 +340,27 @@ systemctl list-timers exhibit-test-backup.timer
 sudo sh -c 'docker exec -i supabase-db pg_restore --list < /opt/exhibit-test/backups/db-<ts>.dump' | head
 ```
 
-שחזור אמיתי הוא של סכמת היישום בלבד, ועדיף אחרי snapshot:
+שחזור אמיתי הוא של סכמת היישום בלבד, ועדיף אחרי snapshot. **השחזור פותח מחדש את הרשאות
+הכתיבה והקריאה של הציבור**, כי הטבלאות נוצרות מחדש עם ברירות המחדל של Supabase. לכן קודם
+סוגרים את ה-tunnel, ורק הרצה חוזרת של `bootstrap-vm.sh` פותחת אותו, אחרי שהחילה שוב את
+`schema.sql`:
 
 ```bash
+# 1. close the public entrance
+sudo docker compose -f /opt/exhibit-test/edge/docker-compose.yml -p exhibit-edge down
+# 2. restore
 sudo sh -c 'docker exec -i supabase-db pg_restore -U supabase_admin -d postgres \
   -n public --clean --if-exists < /opt/exhibit-test/backups/db-<ts>.dump'
 sudo tar -xzf /opt/exhibit-test/backups/storage-<ts>.tgz -C /opt/exhibit-test/supabase/volumes
+# 3. re-apply schema.sql (closes the privileges), reopen the tunnel, run the healthcheck
+sudo bash ~/Em2/exhibit/deploy/bootstrap-vm.sh
 ```
+
+אם שלב 3 נכשל לפני ה-tunnel, הכניסה נשארת סגורה. לא מפעילים את ה-tunnel ידנית.
+
+השחזור הזה מניח שנתוני ההתחברות (`auth`) והאחסון (`storage`) עדיין במסד. **על מכונה שנבנתה
+מחדש הוא לא מספיק**: פרופילים עם חשבון אתר מצביעים על משתמשים שלא קיימים, והקבצים חסרים את
+הרשומות שלהם. הנתונים האלה נמצאים בדאמפ המלא, אבל אין עדיין הוראה בדוקה להחזיר אותם.
 
 שחזור של כל המסד עם `--clean` מתנגש באובייקטים של `supabase_admin`,
 `supabase_auth_admin` ו-`supabase_storage_admin`, ולכן לא עושים אותו. **השחזור לא נבדק

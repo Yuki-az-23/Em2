@@ -661,17 +661,24 @@ CREATE OR REPLACE FUNCTION public.exchange_bundle(p_exchange UUID) RETURNS JSONB
   FROM public.exchanges x WHERE x.id = p_exchange;
 $$ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, extensions, pg_temp;
 
+-- 'withdrawn' and 'published' are final: a failure reported late must not make either
+-- one eligible for the Worker's retry pass.
 CREATE OR REPLACE FUNCTION public.mark_exchange_failed(p_exchange UUID, p_code TEXT) RETURNS VOID AS $$
-  UPDATE public.exchanges SET status = 'failed', error_code = p_code, attempts = attempts + 1 WHERE id = p_exchange;
+  UPDATE public.exchanges SET status = 'failed', error_code = p_code, attempts = attempts + 1
+    WHERE id = p_exchange AND status NOT IN ('withdrawn', 'published');
   SELECT public.audit('system', 'exchange.failed', p_exchange::text || ':' || p_code);
 $$ LANGUAGE sql SECURITY DEFINER SET search_path = public, extensions, pg_temp;
 
+-- Stop means nothing more is stored or published: every exchange of mine that has not
+-- reached the wall becomes 'withdrawn', which the Worker's cron never picks up. Cards
+-- already on the wall stay; withdraw_post removes those.
 CREATE OR REPLACE FUNCTION public.stop_profile(p_profile UUID) RETURNS VOID AS $$
 DECLARE me UUID := public.acting_profile(p_profile);
 BEGIN
   IF me IS NULL THEN PERFORM public.fail('UNAUTHENTICATED'); END IF;
   UPDATE public.profiles SET stopped_at = NOW() WHERE id = me;
-  UPDATE public.exchanges SET status = 'closed', closed_at = NOW() WHERE status = 'open' AND me = ANY (participants);
+  UPDATE public.exchanges SET status = 'withdrawn', closed_at = COALESCE(closed_at, NOW())
+    WHERE status IN ('open', 'closed', 'failed') AND me = ANY (participants);
   PERFORM public.audit('profile:' || me::text, 'stop', NULL);
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp;
@@ -679,13 +686,22 @@ $$ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_te
 -- -----------------------------------------------------------------------------
 -- 8. The wall
 -- -----------------------------------------------------------------------------
+-- Refuses an exchange that was withdrawn, or whose participants are not both still here:
+-- someone may stop or leave while the Worker is making the card.
 CREATE OR REPLACE FUNCTION public.publish_post(p_card JSONB) RETURNS UUID AS $$
-DECLARE e INT; c INT; mem NUMERIC[] := array_fill(0::NUMERIC, ARRAY[64]); pid UUID; xid UUID; w NUMERIC := public.setting('publish_weight')::NUMERIC;
+DECLARE x public.exchanges%ROWTYPE; e INT; c INT; mem NUMERIC[] := array_fill(0::NUMERIC, ARRAY[64]); pid UUID; xid UUID; w NUMERIC := public.setting('publish_weight')::NUMERIC;
 BEGIN
   e := public.ring_index('emotion', p_card->>'emotion'); c := public.ring_index('color', p_card->>'color');
   IF e IS NULL OR c IS NULL THEN PERFORM public.fail('INVALID_STATE'); END IF;
   IF COALESCE(p_card->>'paraphrase', '') = '' THEN PERFORM public.fail('INVALID_CARD', 'paraphrase'); END IF;
   xid := NULLIF(p_card->'provenance'->>'exchangeId', '')::uuid;
+  IF xid IS NOT NULL THEN
+    SELECT * INTO x FROM public.exchanges WHERE id = xid FOR UPDATE;
+    IF FOUND AND (x.status = 'withdrawn'
+        OR (SELECT count(*) FROM public.profiles p WHERE p.id = ANY (x.participants) AND p.stopped_at IS NULL) < 2) THEN
+      PERFORM public.fail('WITHDRAWN');
+    END IF;
+  END IF;
   mem[1 + e * 8 + c] := w;
   INSERT INTO public.posts(exchange_id, pseudonyms, title, body, seed, image_url, initial_emotion, initial_color, emotion, color,
                            intensity, confidence, memory, provenance)
@@ -874,7 +890,7 @@ DECLARE me UUID := public.my_profile_id(); r RECORD;
 BEGIN
   IF me IS NULL THEN PERFORM public.fail('UNAUTHENTICATED'); END IF;
   FOR r IN SELECT p.id FROM public.posts p JOIN public.exchanges x ON x.id = p.exchange_id WHERE me = ANY (x.participants) AND p.withdrawn_at IS NULL LOOP
-    PERFORM public.withdraw_post(r.id, me);
+    PERFORM public.withdraw_post(r.id);   -- as the caller: a signed-in user may not name a profile
   END LOOP;
   UPDATE public.agent_keys SET revoked_at = NOW() WHERE profile_id IN (SELECT id FROM public.profiles WHERE owner_profile_id = me) AND revoked_at IS NULL;
   PERFORM public.audit('profile:' || me::text, 'profile.delete', NULL);
@@ -921,10 +937,11 @@ CREATE POLICY messages_mine ON public.messages FOR SELECT
   USING (EXISTS (SELECT 1 FROM public.exchanges x WHERE x.id = exchange_id AND public.my_profile_id() = ANY (x.participants)));
 DROP POLICY IF EXISTS posts_public ON public.posts;
 CREATE POLICY posts_public ON public.posts FOR SELECT USING (withdrawn_at IS NULL);
+-- comments and braces: no policy and no grant. Their actor column is a hash of the
+-- visitor's address, short enough to reverse by trying every address. The public reads
+-- the post_trail view, which leaves it out and hides withdrawn posts.
 DROP POLICY IF EXISTS comments_public ON public.comments;
-CREATE POLICY comments_public ON public.comments FOR SELECT USING (true);
 DROP POLICY IF EXISTS braces_public ON public.braces;
-CREATE POLICY braces_public ON public.braces FOR SELECT USING (true);
 DROP POLICY IF EXISTS follows_public ON public.follows;
 CREATE POLICY follows_public ON public.follows FOR SELECT USING (true);
 DROP POLICY IF EXISTS settings_public ON public.app_settings;
@@ -944,7 +961,7 @@ REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
 REVOKE ALL ON public.profiles FROM anon, authenticated;
 GRANT SELECT (id, handle, kind, emotion, color, created_at, role, base_emotion, base_color, felt_emotion, felt_color, style, accept_from, consent_version, consent_at, stopped_at)
   ON public.profiles TO authenticated;   -- RLS restricts rows to self
-GRANT SELECT ON public.public_profiles, public.post_trail, public.posts, public.comments, public.braces, public.follows, public.app_settings TO anon, authenticated;
+GRANT SELECT ON public.public_profiles, public.post_trail, public.posts, public.follows, public.app_settings TO anon, authenticated;
 GRANT SELECT ON public.contacts, public.exchanges, public.messages TO authenticated;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO service_role;
@@ -970,8 +987,6 @@ DO $$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'supabase_realtime') THEN
     BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.posts; EXCEPTION WHEN duplicate_object THEN NULL; END;
-    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.comments; EXCEPTION WHEN duplicate_object THEN NULL; END;
-    BEGIN ALTER PUBLICATION supabase_realtime ADD TABLE public.braces; EXCEPTION WHEN duplicate_object THEN NULL; END;
   END IF;
   IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'storage') AND EXISTS (SELECT 1 FROM pg_tables WHERE schemaname = 'storage' AND tablename = 'buckets') THEN
     INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

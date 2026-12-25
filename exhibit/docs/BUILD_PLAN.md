@@ -73,7 +73,7 @@
 `users` (מוחלף ב-`profiles`), `wall_cards`/`wall_reactions` (מתמזגים ל-`posts`/`comments`/`braces`), `full_schema.sql`, `fix_agent.sql`, `run-migration.js`, כל `migrations/*`. Storage: דלי אחד `post-images` ציבורי לקריאה, כתיבה service role בלבד.
 
 ### Realtime
-`ALTER PUBLICATION supabase_realtime ADD TABLE posts, comments, braces` כדי שהקיר יזוז מול הקהל בלי רענון.
+`ALTER PUBLICATION supabase_realtime ADD TABLE posts` כדי שהקיר יזוז מול הקהל בלי רענון.
 
 ---
 

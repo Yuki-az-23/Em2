@@ -309,7 +309,7 @@ BEGIN
        LATERAL aclexplode(c.relacl) a JOIN pg_roles g ON g.oid = a.grantee
   WHERE n.nspname = 'public' AND g.rolname IN ('anon', 'authenticated')
     AND NOT (a.privilege_type = 'SELECT' AND (
-      c.relname IN ('public_profiles', 'post_trail', 'posts', 'comments', 'braces', 'follows', 'app_settings')
+      c.relname IN ('public_profiles', 'post_trail', 'posts', 'follows', 'app_settings')
       OR (g.rolname = 'authenticated' AND c.relname IN ('contacts', 'exchanges', 'messages'))));
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'unexpected table privileges: %', bad; END IF;
 
@@ -355,6 +355,95 @@ BEGIN
   RESET ROLE;
   PERFORM set_config('request.jwt.claims', '', true);
   RAISE NOTICE 'ok 15: anon RPCs under search_path=public';
+END $$;
+
+-- 16. Stop means stop. Neither the cron's two passes nor a card already in the making
+--     can publish an exchange after a participant stopped; a card on the wall stays.
+DO $$ DECLARE a UUID; b UUID; inv JSONB; pair JSONB; x UUID; y UUID; z UUID; card JSONB; n INT; st TEXT;
+BEGIN
+  DELETE FROM public.rate_limits;
+  inv := public.create_invite('טל', 'participant', 'trust_signal');
+  a := (public.claim_invite(inv->>'code', 9201)->>'profile_id')::uuid;
+  PERFORM public.record_consent(a);
+  pair := public.create_pair_invite(a);
+  b := (public.claim_invite(pair->>'code', 9202)->>'profile_id')::uuid;
+  PERFORM public.record_consent(b);
+  card := jsonb_build_object('emotion', 'joy', 'color', 'yellow', 'paraphrase', 'שתי הודעות.', 'pseudonyms', jsonb_build_array('א', 'ב'));
+
+  x := public.open_exchange(a, b, 'telegram');               -- on the wall before the stop
+  PERFORM public.append_message(x, a, 'אחת'); PERFORM public.close_exchange(x);
+  PERFORM public.publish_post(card || jsonb_build_object('provenance', jsonb_build_object('exchangeId', x)));
+  y := public.open_exchange(a, b, 'telegram');               -- closed, its card still in the making
+  PERFORM public.append_message(y, a, 'שתיים'); PERFORM public.close_exchange(y);
+  z := public.open_exchange(a, b, 'telegram');               -- still open
+  PERFORM public.append_message(z, a, 'שלוש');
+
+  PERFORM public.stop_profile(b);
+  SELECT string_agg(status, ',' ORDER BY status) INTO st FROM public.exchanges WHERE id IN (y, z);
+  IF st <> 'withdrawn,withdrawn' THEN RAISE EXCEPTION 'stop should withdraw unpublished exchanges: %', st; END IF;
+  IF (SELECT status FROM public.exchanges WHERE id = x) <> 'published' THEN RAISE EXCEPTION 'a published exchange should stay published'; END IF;
+  SELECT count(*) INTO n FROM public.exchanges WHERE id IN (y, z) AND status IN ('closed', 'failed');
+  IF n <> 0 THEN RAISE EXCEPTION 'the cron would pick up % stopped exchanges', n; END IF;
+
+  BEGIN
+    PERFORM public.publish_post(card || jsonb_build_object('provenance', jsonb_build_object('exchangeId', y)));
+    RAISE EXCEPTION 'a stopped exchange must not be published';
+  EXCEPTION WHEN OTHERS THEN IF SQLERRM <> 'WITHDRAWN' THEN RAISE; END IF; END;
+  PERFORM public.mark_exchange_failed(y, 'WITHDRAWN');       -- what the pipeline does next
+  PERFORM public.mark_exchange_failed(x, 'PIPELINE_LOST');
+  IF (SELECT status FROM public.exchanges WHERE id = y) <> 'withdrawn' THEN RAISE EXCEPTION 'a late failure revived a stopped exchange'; END IF;
+  IF (SELECT status FROM public.exchanges WHERE id = x) <> 'published' THEN RAISE EXCEPTION 'a late failure revived a published exchange'; END IF;
+  RAISE NOTICE 'ok 16: stop means stop';
+END $$;
+
+-- 17. A visitor's hashed address is not public; the trail without it is.
+DO $$ DECLARE r TEXT; tab TEXT;
+BEGIN
+  FOREACH r IN ARRAY ARRAY['anon', 'authenticated'] LOOP
+    FOREACH tab IN ARRAY ARRAY['comments', 'braces'] LOOP
+      BEGIN
+        EXECUTE format('SET LOCAL ROLE %I', r);
+        EXECUTE format('SELECT actor FROM public.%I LIMIT 1', tab);
+        RESET ROLE;
+        RAISE EXCEPTION '% must not read %.actor', r, tab USING ERRCODE = 'P0002';
+      EXCEPTION WHEN insufficient_privilege THEN NULL;
+      END;
+    END LOOP;
+    EXECUTE format('SET LOCAL ROLE %I', r);
+    PERFORM post_id, before_emotion, after_emotion FROM public.post_trail LIMIT 1;
+    RESET ROLE;
+  END LOOP;
+  IF EXISTS (SELECT 1 FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'post_trail' AND column_name LIKE 'actor%' AND column_name NOT IN ('actor_emotion', 'actor_color')) THEN
+    RAISE EXCEPTION 'post_trail exposes the actor';
+  END IF;
+  RAISE NOTICE 'ok 17: no visitor address, not even hashed';
+END $$;
+
+-- 18. A signed-in person with a card on the wall can leave, and the card goes with them.
+DO $$ DECLARE uid UUID := gen_random_uuid(); inv JSONB; me UUID; b UUID; x UUID; p UUID;
+BEGIN
+  DELETE FROM public.rate_limits;
+  INSERT INTO auth.users(id, email) VALUES (uid, 'leaver@example.test');
+  PERFORM set_config('request.jwt.claims', '{"role":"service_role"}', true);
+  inv := public.create_invite('גיל', 'participant', 'trust_signal');
+  me := (public.claim_invite(inv->>'code', 9301)->>'profile_id')::uuid;
+  UPDATE public.profiles SET auth_user_id = uid WHERE id = me;
+  PERFORM public.record_consent(me);
+  b := (public.claim_invite(public.create_pair_invite(me)->>'code', 9302)->>'profile_id')::uuid;
+  PERFORM public.record_consent(b);
+  x := public.open_exchange(me, b, 'telegram');
+  PERFORM public.append_message(x, b, 'שלום'); PERFORM public.close_exchange(x);
+  p := public.publish_post(jsonb_build_object('emotion', 'joy', 'color', 'yellow', 'paraphrase', 'הודעה אחת.',
+    'pseudonyms', jsonb_build_array('א', 'ב'), 'provenance', jsonb_build_object('exchangeId', x)));
+
+  PERFORM set_config('request.jwt.claims', json_build_object('role', 'authenticated', 'sub', uid)::text, true);
+  PERFORM set_config('request.jwt.claim.sub', uid::text, true);
+  IF NOT public.delete_my_profile() THEN RAISE EXCEPTION 'delete_my_profile'; END IF;
+  PERFORM set_config('request.jwt.claims', '', true);
+  PERFORM set_config('request.jwt.claim.sub', '', true);
+  IF EXISTS (SELECT 1 FROM public.profiles WHERE id = me) THEN RAISE EXCEPTION 'the profile should be gone'; END IF;
+  IF (SELECT withdrawn_at FROM public.posts WHERE id = p) IS NULL THEN RAISE EXCEPTION 'the card should be withdrawn'; END IF;
+  RAISE NOTICE 'ok 18: leaving takes the card along';
 END $$;
 
 ROLLBACK;

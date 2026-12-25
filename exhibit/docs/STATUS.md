@@ -26,7 +26,7 @@
 
 ## 2. מה בדוק ואיך
 
-- `supabase/schema.sql` מוחל פעמיים על Postgres 16 ריק, ו-`smoke.sql` עובר 13 בלוקים. CI עושה את זה בכל דחיפה.
+- `supabase/schema.sql` מוחל פעמיים על Postgres 16 ריק, ו-`smoke.sql` עובר 18 בלוקים. CI עושה את זה בכל דחיפה.
 - `npx vitest run`: 210 בדיקות (ליבה, שירותים, רכיבים, דפים, הסימולטור).
 - `npm --workspace worker test`: 28 בדיקות עם Supabase, טלגרם ו-AI מדומים, כולל המודל המדומה של הדמו.
 - `npx vite build` עובר. ה-PWA נרשם רק בייצור.
