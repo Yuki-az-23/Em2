@@ -5,32 +5,32 @@
  * Shows emotions arranged in a circle with center display
  */
 
-import React from 'react';
+import React, { useRef } from 'react';
+import { he } from '../Wall/labels';
 import './CircularEmotionPicker.css';
 
 const EMOTIONS = [
-  { name: 'joy', label: 'Joy', angle: 0, color: 'var(--emotion-joy-yellow)' },
-  { name: 'trust', label: 'Trust', angle: 45, color: 'var(--emotion-trust-lime)' },
-  { name: 'feared', label: 'Feared', angle: 90, color: 'var(--emotion-feared-green)' },
-  { name: 'surprised', label: 'Surprised', angle: 135, color: 'var(--emotion-surprised-aqua)' },
-  { name: 'sad', label: 'Sad', angle: 180, color: 'var(--emotion-sad-blue)' },
-  { name: 'disgust', label: 'Disgust', angle: 225, color: 'var(--emotion-disgust-pink)' },
-  { name: 'angry', label: 'Angry', angle: 270, color: 'var(--emotion-angry-red)' },
-  { name: 'anticipated', label: 'Anticipated', angle: 315, color: 'var(--emotion-anticipated-orange)' },
+  { name: 'joy', angle: 0, color: 'var(--emotion-joy-yellow)' },
+  { name: 'trust', angle: 45, color: 'var(--emotion-trust-lime)' },
+  { name: 'feared', angle: 90, color: 'var(--emotion-feared-green)' },
+  { name: 'surprised', angle: 135, color: 'var(--emotion-surprised-aqua)' },
+  { name: 'sad', angle: 180, color: 'var(--emotion-sad-blue)' },
+  { name: 'disgust', angle: 225, color: 'var(--emotion-disgust-pink)' },
+  { name: 'angry', angle: 270, color: 'var(--emotion-angry-red)' },
+  { name: 'anticipated', angle: 315, color: 'var(--emotion-anticipated-orange)' },
 ];
 
-const RADIUS = 140; // Distance from center to emotion circles
+const RADIUS = 140; // center to emotion circles
+const LABEL_RADIUS = 190; // center to labels, clear of the 24-unit circles
+const VIEW = 216; // half the drawing, wide enough for the side labels
 
-/**
- * Calculate position based on angle
- */
-const getPosition = (angle) => {
-  const radian = (angle - 90) * (Math.PI / 180); // -90 to start from top
-  return {
-    x: Math.cos(radian) * RADIUS,
-    y: Math.sin(radian) * RADIUS,
-  };
+/** Point at a wheel angle (0 is the top) and a distance from the center. */
+const at = (angle, radius) => {
+  const radian = (angle - 90) * (Math.PI / 180);
+  return { x: Math.cos(radian) * radius, y: Math.sin(radian) * radius };
 };
+
+const STEP = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 };
 
 export const CircularEmotionPicker = ({
   selected,
@@ -39,27 +39,47 @@ export const CircularEmotionPicker = ({
   className = '',
   title = 'Your ECBridge',
 }) => {
+  const items = useRef([]);
+  const current = EMOTIONS.findIndex((e) => e.name === selected);
+
+  // One tab stop for the wheel; arrows go around it, like a radio group.
+  const onKeyDown = (event, index) => {
+    if (event.key === ' ' || event.key === 'Enter') {
+      event.preventDefault();
+      onChange(EMOTIONS[index].name);
+    } else if (STEP[event.key]) {
+      event.preventDefault();
+      const next = (index + STEP[event.key] + EMOTIONS.length) % EMOTIONS.length;
+      onChange(EMOTIONS[next].name);
+      items.current[next]?.focus();
+    }
+  };
+
   return (
     <div className={`circular-emotion-picker ${className}`}>
       <svg
         className="circular-emotion-picker__svg"
-        viewBox="-160 -160 320 320"
-        width="320"
-        height="320"
+        viewBox={`${-VIEW} ${-VIEW} ${VIEW * 2} ${VIEW * 2}`}
+        role="radiogroup"
+        aria-label={title}
       >
-        {/* Emotions as stroked circles */}
-        {EMOTIONS.map((emotion) => {
-          const pos = getPosition(emotion.angle);
-          const isSelected = selected === emotion.name;
+        {EMOTIONS.map((emotion, index) => {
+          const pos = at(emotion.angle, RADIUS);
+          const labelPos = at(emotion.angle, LABEL_RADIUS);
+          const isSelected = index === current;
 
           return (
             <g
               key={emotion.name}
+              ref={(node) => { items.current[index] = node; }}
               className="circular-emotion-picker__emotion"
+              role="radio"
+              aria-checked={isSelected}
+              aria-label={he.emotion(emotion.name)}
+              tabIndex={index === Math.max(current, 0) ? 0 : -1}
               onClick={() => onChange(emotion.name)}
-              style={{ cursor: 'pointer' }}
+              onKeyDown={(event) => onKeyDown(event, index)}
             >
-              {/* Stroked circle */}
               <circle
                 cx={pos.x}
                 cy={pos.y}
@@ -68,22 +88,17 @@ export const CircularEmotionPicker = ({
                 stroke={emotion.color}
                 strokeWidth={isSelected ? '3' : '2'}
                 className="circular-emotion-picker__circle"
-                style={{
-                  transition: 'all 0.3s ease',
-                }}
               />
-
-              {/* Emotion label */}
               <text
-                x={pos.x}
-                y={pos.y * 1.4} // Position label outside circle
+                x={labelPos.x}
+                y={labelPos.y}
                 textAnchor="middle"
+                dominantBaseline="central"
                 className="circular-emotion-picker__label"
                 fill="var(--color-gray-900)"
-                fontSize="14"
                 fontWeight={isSelected ? '700' : '600'}
               >
-                {emotion.label}
+                {he.emotion(emotion.name)}
               </text>
             </g>
           );
@@ -95,11 +110,11 @@ export const CircularEmotionPicker = ({
         <div className="circular-emotion-picker__center-title">{title}</div>
         <div className="circular-emotion-picker__center-value">
           <span className="circular-emotion-picker__center-emotion">
-            {selected}
+            {he.emotion(selected)}
           </span>
           <span className="circular-emotion-picker__center-plus">+</span>
           <span className="circular-emotion-picker__center-color">
-            {selectedColor}
+            {he.color(selectedColor)}
           </span>
         </div>
       </div>

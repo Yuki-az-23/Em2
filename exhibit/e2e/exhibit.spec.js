@@ -8,6 +8,49 @@ const handleIn = async (pane) => {
   return /קוראים לך (\S+)\./.exec(text)?.[1];
 };
 
+// WCAG contrast between a button's text and what is painted behind it.
+const contrast = (locator) => locator.evaluate((el) => {
+  const rgb = (c) => c.match(/[\d.]+/g).map(Number);
+  const lum = ([r, g, b]) => [r, g, b]
+    .map((v) => v / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  let ground = el;
+  while (ground.parentElement && rgb(getComputedStyle(ground).backgroundColor)[3] === 0) ground = ground.parentElement;
+  const [hi, lo] = [lum(rgb(getComputedStyle(el).color)), lum(rgb(getComputedStyle(ground).backgroundColor))].sort((a, b) => b - a);
+  return (hi + 0.05) / (lo + 0.05);
+});
+
+for (const colorScheme of ['light', 'dark']) {
+  test(`both answers at the door are readable, ${colorScheme} theme`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.goto('/');
+    for (const name of ['אני בוטח באות שלי', 'המגביר מעצב אותי']) {
+      expect(await contrast(page.getByRole('button', { name }))).toBeGreaterThan(4.5);
+    }
+  });
+}
+
+for (const width of [1280, 360]) {
+  test(`the whole wheel and all colors fit at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 860 });
+    await page.goto('/wall');
+    const wheel = page.getByRole('radiogroup');
+    await expect(wheel.getByRole('radio')).toHaveCount(8);
+    const clipped = await wheel.evaluate((svg) => {
+      const box = svg.getBoundingClientRect();
+      return [...svg.querySelectorAll('text, circle')].filter((n) => {
+        const r = n.getBoundingClientRect();
+        return r.left < box.left || r.right > box.right || r.top < box.top || r.bottom > box.bottom;
+      }).length;
+    });
+    expect(clipped).toBe(0);
+    const rows = await page.locator('.color-picker__option').evaluateAll((els) => new Set(els.map((e) => e.offsetTop)).size);
+    expect(rows).toBe(2);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  });
+}
+
 test('door, simulator, wall', async ({ page }) => {
   // the door
   await page.goto('/');
