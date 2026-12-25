@@ -1,14 +1,15 @@
+import { he } from '../Wall/labels';
 import './ColorPicker.css';
 
 const COLORS = [
-  { name: 'yellow', hex: '#FFD700', label: 'Yellow' },
-  { name: 'lime', hex: '#7FFF00', label: 'Lime' },
-  { name: 'green', hex: '#228B22', label: 'Green' },
-  { name: 'aqua', hex: '#00CED1', label: 'Aqua' },
-  { name: 'blue', hex: '#4169E1', label: 'Blue' },
-  { name: 'pink', hex: '#FF69B4', label: 'Pink' },
-  { name: 'red', hex: '#DC143C', label: 'Red' },
-  { name: 'orange', hex: '#FF8C00', label: 'Orange' }
+  { name: 'yellow', hex: '#FFD700' },
+  { name: 'lime', hex: '#7FFF00' },
+  { name: 'green', hex: '#228B22' },
+  { name: 'aqua', hex: '#00CED1' },
+  { name: 'blue', hex: '#4169E1' },
+  { name: 'pink', hex: '#FF69B4' },
+  { name: 'red', hex: '#DC143C' },
+  { name: 'orange', hex: '#FF8C00' }
 ];
 
 /**
@@ -70,16 +71,16 @@ export const ColorPicker = ({
               type="button"
               className={buttonClasses}
               onClick={() => handleSelect(color.name)}
-              aria-label={color.label}
+              aria-label={he.color(color.name)}
               aria-pressed={isSelected}
-              title={color.label}
+              title={he.color(color.name)}
             >
               <span
                 className="color-picker__swatch"
                 style={{ backgroundColor: color.hex }}
               />
               {showLabel && layout !== 'palette' && (
-                <span className="color-picker__name">{color.label}</span>
+                <span className="color-picker__name">{he.color(color.name)}</span>
               )}
               {isSelected && (
                 <span className="color-picker__check" aria-hidden="true">

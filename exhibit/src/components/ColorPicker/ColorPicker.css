@@ -18,8 +18,13 @@
 }
 
 /* Layouts */
+.color-picker--grid {
+  width: 100%;
+  max-width: 400px;
+}
+
 .color-picker--grid .color-picker__options {
-  grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
 }
 
 .color-picker--inline .color-picker__options {
@@ -165,10 +170,6 @@
 
 /* Responsive */
 @media (max-width: 768px) {
-  .color-picker--grid .color-picker__options {
-    grid-template-columns: repeat(4, 1fr);
-  }
-
   .color-picker__option--lg {
     padding: var(--spacing-sm);
   }
