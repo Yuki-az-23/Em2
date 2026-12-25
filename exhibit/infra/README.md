@@ -23,7 +23,7 @@
    `docker compose exec -T db psql -U postgres -d postgres -v ON_ERROR_STOP=1 < schema.sql`,
    ואז `smoke.sql` באותה דרך (מתגלגל אחורה), ולעדכן `app_settings.telegram_bot` לשם הבוט.
    Postgres לא חשוף על פורט של המארח, ולכן לא `psql` מבחוץ.
-4. **Cloudflare, בסדר הזה**: הגדרות zone (Workers Paid, SSL Full, WebSockets דולק, Bot Fight
+4. **Cloudflare, בסדר הזה**: הגדרות zone (Workers Free מספיק להתחלה, SSL Full, WebSockets דולק, Bot Fight
    Mode ו-Rocket Loader כבויים). אחר כך כלל WAF שמתיר ב-`api.<domain>` רק `/rest/v1/`, `/auth/v1/`,
    `/storage/v1/`, `/realtime/v1/`, וכלל מטמון שעוקף אותו. אחר כך אפליקציית Access (PIN במייל)
    על `studio.<domain>`. **רק אז** tunnel מנוהל (Networking > Tunnels) עם שני נתיבים:

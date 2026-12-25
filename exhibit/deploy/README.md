@@ -52,7 +52,10 @@ dig +short <DOMAIN>
 
 ## 2. תוכנית והגדרות zone
 
-- **Workers Paid** (5 דולר לחודש). התוכנית החינמית מוגבלת ב-CPU, והצינור לא ייכנס בה.
+- **תוכנית Workers: להתחיל ב-Free.** התוכנית החינמית מגבילה זמן CPU לכל בקשה. ה-Worker בעיקר ממתין
+  ל-Supabase, לטלגרם ולמודל, ולכן סביר שהוא ייכנס, אבל זה **לא נמדד**.
+  הסימן שצריך לעבור ל-Paid (5 דולר לחודש): שיחה נסגרה, אין כרטיס, ובלוגים של `hermes-test`
+  (Workers & Pages > `hermes-test` > Logs) מופיע `exceededCpu` או שגיאה 1102. המעבר לא דורש שינוי בקוד.
 - SSL/TLS: **Full**.
 - Network: **WebSockets On** (Realtime עובר דרכם).
 - Security: **Bot Fight Mode Off**, אחרת בקשות של ה-Worker אל `api-test` עלולות לקבל אתגר.
