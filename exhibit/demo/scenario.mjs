@@ -169,7 +169,7 @@ async function main() {
   const br = await rpc('react_to_post', { p_post: card.id, p_kind: 'brace', p_emotion: card.emotion, p_color: card.color }, visitorIp());
   const after = (await table(`posts?select=reactions,braces&id=eq.${card.id}`))[0];
   check(!br.error && after.braces === card.braces + 1 && after.reactions === card.reactions + 3, `a brace counts (${after.reactions} triggers, ${after.braces} brace)`);
-  const trail = await table(`comments?select=before_emotion,after_emotion&post_id=eq.${card.id}`);
+  const trail = await table(`post_trail?select=before_emotion,after_emotion&post_id=eq.${card.id}`);
   check(Array.isArray(trail) && trail.length === 3, 'the trail records each trigger with before and after');
 
   say('6. withdrawal');
