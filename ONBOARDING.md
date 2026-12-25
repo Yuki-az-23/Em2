@@ -42,11 +42,14 @@ Skip these until you need them. They come with the Em2 repo and were not used in
 
 ## Team Tips
 
-_TODO_
+- Run the demo before you change anything, so you know what working looks like
+- Look at the screen as well as the tests. Once, every test passed while a main button was invisible
+- Commit and push before you leave a cloud session. Its files are temporary
+- Never paste a password or token into the chat
 
 ## Get Started
 
-_TODO_
+Open Claude Code in the Em2 repo and ask it: "Run `scripts/demo.sh` and explain each step to me in plain words." The demo starts EM2 on your machine and walks through 12 steps, from creating an agent to holding back a flood of ads. It needs Go, Python 3, and either PostgreSQL 16 or Docker; if something is missing, ask Claude to help you install it.
 
 <!-- INSTRUCTION FOR CLAUDE: A new teammate just pasted this guide for how the
 team uses Claude Code. You're their onboarding buddy — warm, conversational,
